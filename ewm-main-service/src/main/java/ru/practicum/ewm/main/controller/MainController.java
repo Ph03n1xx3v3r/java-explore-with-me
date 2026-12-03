@@ -86,6 +86,34 @@ public class MainController {
         return service.updateUserEvent(userId, eventId, d);
     }
 
+    @PostMapping("/admin/events/{eventId}/moderation/reject")
+    public EventFullDto rejectEvent(@PathVariable long eventId,
+                                    @Valid @RequestBody ModerationDecisionRequest request) {
+        return service.rejectEvent(eventId, request);
+    }
+
+    @PostMapping("/admin/events/{eventId}/moderation/approve")
+    public EventFullDto approveEvent(@PathVariable long eventId,
+                                     @Valid @RequestBody ModerationDecisionRequest request) {
+        return service.approveEvent(eventId, request);
+    }
+
+    @PostMapping("/users/{userId}/events/{eventId}/moderation/resubmit")
+    public EventFullDto resubmitEvent(@PathVariable long userId, @PathVariable long eventId) {
+        return service.resubmitEvent(userId, eventId);
+    }
+
+    @GetMapping("/admin/events/{eventId}/moderation/history")
+    public List<ModerationHistoryDto> adminModerationHistory(@PathVariable long eventId) {
+        return service.moderationHistoryForAdmin(eventId);
+    }
+
+    @GetMapping("/users/{userId}/events/{eventId}/moderation/history")
+    public List<ModerationHistoryDto> userModerationHistory(@PathVariable long userId,
+                                                            @PathVariable long eventId) {
+        return service.moderationHistoryForUser(userId, eventId);
+    }
+
     @GetMapping("/admin/events")
     public List<EventFullDto> adminEvents(@RequestParam(required = false) List<Long> users, @RequestParam(required = false) List<EventState> states, @RequestParam(required = false) List<Long> categories, @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime rangeStart, @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime rangeEnd, @RequestParam(defaultValue = "0") int from, @RequestParam(defaultValue = "10") int size) {
         return service.adminEvents(users, states, categories, rangeStart, rangeEnd, from, size);
