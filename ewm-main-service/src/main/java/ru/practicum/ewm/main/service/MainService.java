@@ -85,6 +85,26 @@ public class MainService {
         return events.updateAdminEvent(id, dto);
     }
 
+    public EventFullDto rejectEvent(long eventId, ModerationDecisionRequest request) {
+        return events.rejectEvent(eventId, request);
+    }
+
+    public EventFullDto approveEvent(long eventId, ModerationDecisionRequest request) {
+        return events.approveEvent(eventId, request);
+    }
+
+    public EventFullDto resubmitEvent(long userId, long eventId) {
+        return events.resubmitEvent(userId, eventId);
+    }
+
+    public List<ModerationHistoryDto> moderationHistoryForAdmin(long eventId) {
+        return events.moderationHistoryForAdmin(eventId);
+    }
+
+    public List<ModerationHistoryDto> moderationHistoryForUser(long userId, long eventId) {
+        return events.moderationHistoryForUser(userId, eventId);
+    }
+
     public List<EventFullDto> adminEvents(List<Long> users, List<EventState> states, List<Long> categories,
                                           LocalDateTime start, LocalDateTime end, int from, int size) {
         return events.adminEvents(users, states, categories, start, end, from, size);
