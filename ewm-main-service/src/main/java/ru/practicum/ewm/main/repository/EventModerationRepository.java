@@ -7,5 +7,5 @@ import java.util.List;
 
 public interface EventModerationRepository extends JpaRepository<EventModerationEntity, Long> {
 
-    List<EventModerationEntity> findAllByEvent_IdOrderByCreatedAtAsc(Long eventId);
+    List<EventModerationEntity> findAllByEvent_IdOrderByCreatedAtAscIdAsc(Long eventId);
 }

@@ -187,12 +187,20 @@ public class EventService {
 
     public EventFullDto updateAdminEvent(long id, UpdateEventAdminRequest d) {
         EventEntity e = event(id);
+        boolean publish = "PUBLISH_EVENT".equals(d.stateAction());
+        boolean reject = "REJECT_EVENT".equals(d.stateAction());
 
-        // Check state conflicts before validating or applying the update payload.
-        if ("PUBLISH_EVENT".equals(d.stateAction()) && !EventState.PENDING.equals(e.getState())) {
+        if (d.stateAction() != null && !publish && !reject) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Unknown stateAction: " + d.stateAction());
+        }
+
+        // Check the state before validating or applying other update fields.
+        // The API contract requires 409 for publishing a canceled event and
+        // rejecting an already published event.
+        if (publish && !EventState.PENDING.equals(e.getState())) {
             throw conflict("Only pending events can be published");
         }
-        if ("REJECT_EVENT".equals(d.stateAction()) && EventState.PUBLISHED.equals(e.getState())) {
+        if (reject && EventState.PUBLISHED.equals(e.getState())) {
             throw conflict("Published events cannot be rejected");
         }
 
@@ -212,15 +220,23 @@ public class EventService {
                 d.location() == null ? null : d.location().lon(), d.paid(),
                 d.participantLimit(), d.requestModeration(), d.title());
 
-        if ("PUBLISH_EVENT".equals(d.stateAction())) {
+        if (publish) {
             if (e.getEventDate().isBefore(LocalDateTime.now().plusHours(1))) {
                 throw conflict("Event date must be at least one hour in future");
             }
             e.publish();
-        } else if ("REJECT_EVENT".equals(d.stateAction())) {
+            moderationHistory.save(new EventModerationEntity(e, null,
+                    ModerationDecision.APPROVED, null));
+        } else if (reject) {
             e.reject();
+            // Preserve compatibility with the standard PATCH API while also
+            // making this decision visible in the moderation history.
+            moderationHistory.save(new EventModerationEntity(e, null,
+                    ModerationDecision.REJECTED, null));
         }
-        return fullEvent(e, Map.of(e.getId(), confirmed(e.getId())), Map.of(e.getId(), views(e.getId())));
+
+        return fullEvent(e, Map.of(e.getId(), confirmed(e.getId())),
+                Map.of(e.getId(), views(e.getId())));
     }
 
 
@@ -260,7 +276,7 @@ public class EventService {
         if (!EventState.CANCELED.equals(e.getState())) {
             throw conflict("Only rejected events can be resubmitted");
         }
-        List<EventModerationEntity> history = moderationHistory.findAllByEvent_IdOrderByCreatedAtAsc(eventId);
+        List<EventModerationEntity> history = moderationHistory.findAllByEvent_IdOrderByCreatedAtAscIdAsc(eventId);
         if (history.isEmpty() || !ModerationDecision.REJECTED.equals(
                 history.get(history.size() - 1).getDecision())) {
             throw conflict("Event has no rejection awaiting correction");
@@ -274,7 +290,7 @@ public class EventService {
     @Transactional(readOnly = true)
     public List<ModerationHistoryDto> moderationHistoryForAdmin(long eventId) {
         event(eventId);
-        return moderationHistory.findAllByEvent_IdOrderByCreatedAtAsc(eventId).stream()
+        return moderationHistory.findAllByEvent_IdOrderByCreatedAtAscIdAsc(eventId).stream()
                 .map(this::moderationDto).toList();
     }
 
@@ -284,7 +300,7 @@ public class EventService {
         if (!e.getInitiator().getId().equals(userId)) {
             throw notFound("Event");
         }
-        return moderationHistory.findAllByEvent_IdOrderByCreatedAtAsc(eventId).stream()
+        return moderationHistory.findAllByEvent_IdOrderByCreatedAtAscIdAsc(eventId).stream()
                 .map(this::moderationDto).toList();
     }
 
