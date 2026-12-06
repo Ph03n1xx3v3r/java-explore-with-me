@@ -3,7 +3,7 @@
     "_postman_id": "c7c9c4a0-3f21-4c63-a4a0-5d4a0b7e3f21",
     "name": "Explore With Me - moderation enhancement",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Базовые проверки дополнительной функциональности расширенной модерации событий. Для запуска укажите существующие userId/eventId и используйте событие в подходящем состоянии."
+    "description": "Проверки расширенной модерации событий. Перед запуском укажите eventId существующего события в состоянии PENDING. После успешного отклонения коллекция автоматически получает eventId и фактический initiator.id из ответа API, поэтому дальнейшие запросы инициатора не зависят от фиксированных ID в базе данных."
   },
   "variable": [
     {
@@ -105,7 +105,15 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Reject returns 200', function () { pm.response.to.have.status(200); });",
-              "pm.test('Response contains event state', function () { pm.expect(pm.response.json()).to.have.property('state'); });"
+              "pm.test('Response contains event state', function () { pm.expect(pm.response.json()).to.have.property('state'); });",
+              "const rejectedEvent = pm.response.json();",
+              "pm.test('Response provides event and initiator identifiers', function () {",
+              "    pm.expect(rejectedEvent.id).to.exist;",
+              "    pm.expect(rejectedEvent.initiator).to.have.property('id');",
+              "});",
+              "// Capture real IDs from the response; database-generated IDs can differ between runs.",
+              "pm.collectionVariables.set('eventId', String(rejectedEvent.id));",
+              "pm.collectionVariables.set('userId', String(rejectedEvent.initiator.id));"
             ]
           }
         }
