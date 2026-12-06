@@ -29,14 +29,16 @@ public class EventService {
     private final EventRepository events;
     private final RequestRepository requests;
     private final StatsClient stats;
+    private final EventModerationRepository moderationHistory;
 
     public EventService(UserRepository users, CategoryRepository categories, EventRepository events, RequestRepository requests,
-                       StatsClient stats) {
+                       StatsClient stats, EventModerationRepository moderationHistory) {
         this.users = users;
         this.categories = categories;
         this.events = events;
         this.requests = requests;
         this.stats = stats;
+        this.moderationHistory = moderationHistory;
     }
 
 
@@ -185,24 +187,127 @@ public class EventService {
 
     public EventFullDto updateAdminEvent(long id, UpdateEventAdminRequest d) {
         EventEntity e = event(id);
-        CategoryEntity c = d.category() == null ? null : category(d.category());
-        if (d.eventDate() != null && d.eventDate().isBefore(LocalDateTime.now().plusHours(1)))
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Event date must be at least one hour in the future");
-        if (d.eventDate() != null && e.getPublishedOn() != null && d.eventDate().isBefore(e.getPublishedOn().plusHours(1)))
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Event date must be at least one hour after publication");
-        e.update(d.annotation(), c, d.description(), d.eventDate(), d.location() == null ? null : d.location().lat(), d.location() == null ? null : d.location().lon(), d.paid(), d.participantLimit(), d.requestModeration(), d.title());
-        if ("PUBLISH_EVENT".equals(d.stateAction())) {
-            if (!EventState.PENDING.equals(e.getState())) throw conflict("Only pending events can be published");
-            if (e.getEventDate().isBefore(LocalDateTime.now().plusHours(1)))
-                throw conflict("Event date must be at least one hour in future");
-            e.publish();
-        } else if ("REJECT_EVENT".equals(d.stateAction())) {
-            if (EventState.PUBLISHED.equals(e.getState())) throw conflict("Published event cannot be rejected");
-            e.reject();
+        boolean publish = "PUBLISH_EVENT".equals(d.stateAction());
+        boolean reject = "REJECT_EVENT".equals(d.stateAction());
+
+        if (d.stateAction() != null && !publish && !reject) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Unknown stateAction: " + d.stateAction());
         }
+
+        // Check the state before validating or applying other update fields.
+        // The API contract requires 409 for publishing a canceled event and
+        // rejecting an already published event.
+        if (publish && !EventState.PENDING.equals(e.getState())) {
+            throw conflict("Only pending events can be published");
+        }
+        if (reject && EventState.PUBLISHED.equals(e.getState())) {
+            throw conflict("Published events cannot be rejected");
+        }
+
+        CategoryEntity c = d.category() == null ? null : category(d.category());
+        if (d.eventDate() != null && d.eventDate().isBefore(LocalDateTime.now().plusHours(1))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "Event date must be at least one hour in the future");
+        }
+        if (d.eventDate() != null && e.getPublishedOn() != null
+                && d.eventDate().isBefore(e.getPublishedOn().plusHours(1))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "Event date must be at least one hour after publication");
+        }
+
+        e.update(d.annotation(), c, d.description(), d.eventDate(),
+                d.location() == null ? null : d.location().lat(),
+                d.location() == null ? null : d.location().lon(), d.paid(),
+                d.participantLimit(), d.requestModeration(), d.title());
+
+        if (publish) {
+            if (e.getEventDate().isBefore(LocalDateTime.now().plusHours(1))) {
+                throw conflict("Event date must be at least one hour in future");
+            }
+            e.publish();
+            moderationHistory.save(new EventModerationEntity(e, null,
+                    ModerationDecision.APPROVED, null));
+        } else if (reject) {
+            e.reject();
+            // Preserve compatibility with the standard PATCH API while also
+            // making this decision visible in the moderation history.
+            moderationHistory.save(new EventModerationEntity(e, null,
+                    ModerationDecision.REJECTED, null));
+        }
+
+        return fullEvent(e, Map.of(e.getId(), confirmed(e.getId())),
+                Map.of(e.getId(), views(e.getId())));
+    }
+
+
+
+    public EventFullDto rejectEvent(long eventId, ModerationDecisionRequest request) {
+        EventEntity e = event(eventId);
+        if (!EventState.PENDING.equals(e.getState())) {
+            throw conflict("Only pending events can be rejected");
+        }
+        UserEntity moderator = request.moderatorId() == null ? null : user(request.moderatorId());
+        e.reject();
+        moderationHistory.save(new EventModerationEntity(e, moderator, ModerationDecision.REJECTED,
+                request.comment().trim()));
         return fullEvent(e, Map.of(e.getId(), confirmed(e.getId())), Map.of(e.getId(), views(e.getId())));
     }
 
+    public EventFullDto approveEvent(long eventId, ModerationDecisionRequest request) {
+        EventEntity e = event(eventId);
+        if (!EventState.PENDING.equals(e.getState())) {
+            throw conflict("Only pending events can be approved");
+        }
+        if (e.getEventDate().isBefore(LocalDateTime.now().plusHours(1))) {
+            throw conflict("Event date must be at least one hour in future");
+        }
+        UserEntity moderator = request.moderatorId() == null ? null : user(request.moderatorId());
+        e.publish();
+        moderationHistory.save(new EventModerationEntity(e, moderator, ModerationDecision.APPROVED,
+                request.comment() == null ? null : request.comment().trim()));
+        return fullEvent(e, Map.of(e.getId(), confirmed(e.getId())), Map.of(e.getId(), views(e.getId())));
+    }
+
+    public EventFullDto resubmitEvent(long userId, long eventId) {
+        EventEntity e = event(eventId);
+        if (!e.getInitiator().getId().equals(userId)) {
+            throw notFound("Event");
+        }
+        if (!EventState.CANCELED.equals(e.getState())) {
+            throw conflict("Only rejected events can be resubmitted");
+        }
+        List<EventModerationEntity> history = moderationHistory.findAllByEvent_IdOrderByCreatedAtAscIdAsc(eventId);
+        if (history.isEmpty() || !ModerationDecision.REJECTED.equals(
+                history.get(history.size() - 1).getDecision())) {
+            throw conflict("Event has no rejection awaiting correction");
+        }
+        e.sendToReview();
+        moderationHistory.save(new EventModerationEntity(e, null, ModerationDecision.RESUBMITTED,
+                "Event resubmitted by initiator"));
+        return fullEvent(e, Map.of(e.getId(), confirmed(e.getId())), Map.of(e.getId(), views(e.getId())));
+    }
+
+    @Transactional(readOnly = true)
+    public List<ModerationHistoryDto> moderationHistoryForAdmin(long eventId) {
+        event(eventId);
+        return moderationHistory.findAllByEvent_IdOrderByCreatedAtAscIdAsc(eventId).stream()
+                .map(this::moderationDto).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ModerationHistoryDto> moderationHistoryForUser(long userId, long eventId) {
+        EventEntity e = event(eventId);
+        if (!e.getInitiator().getId().equals(userId)) {
+            throw notFound("Event");
+        }
+        return moderationHistory.findAllByEvent_IdOrderByCreatedAtAscIdAsc(eventId).stream()
+                .map(this::moderationDto).toList();
+    }
+
+    private ModerationHistoryDto moderationDto(EventModerationEntity entry) {
+        return new ModerationHistoryDto(entry.getId(), entry.getEventId(), entry.getModeratorId(),
+                entry.getDecision(), entry.getComment(), entry.getCreatedAt());
+    }
 
     private Specification<EventEntity> eventFilters(List<Long> userIds, List<EventState> states, List<Long> categoryIds, LocalDateTime start, LocalDateTime end, String text, Boolean paid, Boolean onlyAvailable) {
         return (r, q, b) -> {

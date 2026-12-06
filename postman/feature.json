@@ -1,0 +1,264 @@
+{
+  "info": {
+    "_postman_id": "c7c9c4a0-3f21-4c63-a4a0-5d4a0b7e3f21",
+    "name": "Explore With Me - moderation enhancement",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Проверки расширенной модерации событий. Перед запуском укажите eventId существующего события в состоянии PENDING. После успешного отклонения коллекция автоматически получает eventId и фактический initiator.id из ответа API, поэтому дальнейшие запросы инициатора не зависят от фиксированных ID в базе данных."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "userId",
+      "value": "1"
+    },
+    {
+      "key": "eventId",
+      "value": "1"
+    }
+  ],
+  "item": [
+    {
+      "name": "Reject without comment is invalid",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"comment\":\"   \"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/admin/events/{{eventId}}/moderation/reject",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "events",
+            "{{eventId}}",
+            "moderation",
+            "reject"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Blank comment returns 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject event with moderator comment",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"comment\":\"Please add the venue address and clarify the event schedule.\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/admin/events/{{eventId}}/moderation/reject",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "events",
+            "{{eventId}}",
+            "moderation",
+            "reject"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Reject returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Response contains event state', function () { pm.expect(pm.response.json()).to.have.property('state'); });",
+              "const rejectedEvent = pm.response.json();",
+              "pm.test('Response provides event and initiator identifiers', function () {",
+              "    pm.expect(rejectedEvent.id).to.exist;",
+              "    pm.expect(rejectedEvent.initiator).to.have.property('id');",
+              "});",
+              "// Capture real IDs from the response; database-generated IDs can differ between runs.",
+              "pm.collectionVariables.set('eventId', String(rejectedEvent.id));",
+              "pm.collectionVariables.set('userId', String(rejectedEvent.initiator.id));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Initiator reads moderation history",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/users/{{userId}}/events/{{eventId}}/moderation/history",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users",
+            "{{userId}}",
+            "events",
+            "{{eventId}}",
+            "moderation",
+            "history"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('History returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('History contains rejection decision', function () { pm.expect(pm.response.json().some(item => item.decision === 'REJECTED')).to.be.true; });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Initiator resubmits corrected event",
+      "request": {
+        "method": "POST",
+        "url": {
+          "raw": "{{baseUrl}}/users/{{userId}}/events/{{eventId}}/moderation/resubmit",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "users",
+            "{{userId}}",
+            "events",
+            "{{eventId}}",
+            "moderation",
+            "resubmit"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Resubmit returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Event returns to PENDING', function () { pm.expect(pm.response.json().state).to.eql('PENDING'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin approves resubmitted event",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"comment\":\"The corrections are sufficient. Approved.\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/admin/events/{{eventId}}/moderation/approve",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "events",
+            "{{eventId}}",
+            "moderation",
+            "approve"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Approve returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Event is published', function () { pm.expect(pm.response.json().state).to.eql('PUBLISHED'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin reads full moderation history",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/admin/events/{{eventId}}/moderation/history",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "events",
+            "{{eventId}}",
+            "moderation",
+            "history"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin history returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('History contains rejection, resubmission and approval', function () { const decisions = pm.response.json().map(item => item.decision); pm.expect(decisions).to.include('REJECTED'); pm.expect(decisions).to.include('RESUBMITTED'); pm.expect(decisions).to.include('APPROVED'); });"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
