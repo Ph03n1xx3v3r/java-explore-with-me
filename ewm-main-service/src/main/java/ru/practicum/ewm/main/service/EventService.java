@@ -218,8 +218,7 @@ public class EventService {
             }
             e.publish();
         } else if ("REJECT_EVENT".equals(d.stateAction())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST,
-                    "Use POST /admin/events/{eventId}/moderation/reject with a comment");
+            e.reject();
         }
         return fullEvent(e, Map.of(e.getId(), confirmed(e.getId())), Map.of(e.getId(), views(e.getId())));
     }
